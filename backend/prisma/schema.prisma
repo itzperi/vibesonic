@@ -1,0 +1,441 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// User Management
+model User {
+  id                String    @id @default(cuid())
+  email             String    @unique
+  username          String?   @unique
+  firstName         String?
+  lastName          String?
+  avatar            String?
+  emailVerified     DateTime?
+  emailVerifiedAt   DateTime?
+  isActive          Boolean   @default(true)
+  lastLoginAt       DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  // Authentication
+  password          String?
+  accounts          Account[]
+  sessions          Session[]
+  
+  // Profile & Preferences
+  bio               String?
+  timezone          String    @default("UTC")
+  language          String    @default("en")
+  theme             String    @default("light")
+  
+  // Plan & Billing
+  subscriptionId    String?
+  planType          PlanType  @default(FREE)
+  planStatus        PlanStatus @default(ACTIVE)
+  currentPeriodEnd  DateTime?
+  stripeCustomerId  String?   @unique
+  
+  // Usage Tracking
+  tokensUsed        Int       @default(0)
+  tokensLimit       Int       @default(10000)
+  requestsUsed      Int       @default(0)
+  requestsLimit     Int       @default(100)
+  
+  // Relationships
+  ownedTeams        Team[]    @relation("TeamOwner")
+  teamMemberships   TeamMember[]
+  documents         Document[]
+  templates         Template[]
+  generations       Generation[]
+  usageRecords      UsageRecord[]
+  comments          Comment[]
+  
+  @@map("users")
+}
+
+// OAuth Accounts
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+  
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+// User Sessions
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@map("sessions")
+}
+
+// Team/Organization Management
+model Team {
+  id              String       @id @default(cuid())
+  name            String
+  slug            String       @unique
+  description     String?
+  avatar          String?
+  website         String?
+  
+  // Billing
+  stripeCustomerId String?     @unique
+  planType        PlanType     @default(FREE)
+  planStatus      PlanStatus   @default(ACTIVE)
+  currentPeriodEnd DateTime?
+  
+  // Settings
+  isPublic        Boolean      @default(false)
+  allowInvites    Boolean      @default(true)
+  maxMembers      Int          @default(5)
+  
+  // Metadata
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  
+  // Relationships
+  ownerId         String
+  owner           User         @relation("TeamOwner", fields: [ownerId], references: [id])
+  members         TeamMember[]
+  documents       Document[]
+  templates       Template[]
+  invitations     TeamInvitation[]
+  
+  @@map("teams")
+}
+
+model TeamMember {
+  id        String     @id @default(cuid())
+  userId    String
+  teamId    String
+  role      TeamRole   @default(MEMBER)
+  joinedAt  DateTime   @default(now())
+  
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  team      Team       @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  
+  @@unique([userId, teamId])
+  @@map("team_members")
+}
+
+model TeamInvitation {
+  id        String           @id @default(cuid())
+  email     String
+  teamId    String
+  role      TeamRole         @default(MEMBER)
+  token     String           @unique
+  status    InvitationStatus @default(PENDING)
+  expiresAt DateTime
+  createdAt DateTime         @default(now())
+  
+  team      Team             @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  
+  @@unique([email, teamId])
+  @@map("team_invitations")
+}
+
+// Document Management
+model Document {
+  id          String            @id @default(cuid())
+  title       String
+  slug        String
+  content     Json?             // Rich text content
+  excerpt     String?
+  metadata    Json?             // Additional metadata
+  
+  // Access Control
+  visibility  DocumentVisibility @default(PRIVATE)
+  isArchived  Boolean           @default(false)
+  isTemplate  Boolean           @default(false)
+  
+  // Relationships
+  authorId    String
+  author      User              @relation(fields: [authorId], references: [id])
+  teamId      String?
+  team        Team?             @relation(fields: [teamId], references: [id])
+  folderId    String?
+  folder      Folder?           @relation(fields: [folderId], references: [id])
+  templateId  String?
+  template    Template?         @relation(fields: [templateId], references: [id])
+  
+  // Collaboration
+  collaborators DocumentCollaborator[]
+  comments    Comment[]
+  versions    DocumentVersion[]
+  
+  // Metadata
+  wordCount   Int               @default(0)
+  readTime    Int               @default(0) // in minutes
+  tags        String[]
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  publishedAt DateTime?
+  
+  @@unique([slug, authorId])
+  @@map("documents")
+}
+
+model DocumentCollaborator {
+  id         String              @id @default(cuid())
+  documentId String
+  userId     String
+  permission CollaboratorPermission @default(VIEW)
+  addedAt    DateTime            @default(now())
+  
+  document   Document            @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  user       User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@unique([documentId, userId])
+  @@map("document_collaborators")
+}
+
+model DocumentVersion {
+  id          String   @id @default(cuid())
+  documentId  String
+  content     Json
+  summary     String?
+  version     Int
+  createdAt   DateTime @default(now())
+  
+  document    Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  
+  @@unique([documentId, version])
+  @@map("document_versions")
+}
+
+// Folder Organization
+model Folder {
+  id          String     @id @default(cuid())
+  name        String
+  description String?
+  color       String?
+  parentId    String?
+  userId      String
+  teamId      String?
+  
+  parent      Folder?    @relation("FolderHierarchy", fields: [parentId], references: [id])
+  children    Folder[]   @relation("FolderHierarchy")
+  documents   Document[]
+  
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  
+  @@map("folders")
+}
+
+// Comments & Collaboration
+model Comment {
+  id          String    @id @default(cuid())
+  content     String
+  documentId  String
+  authorId    String
+  parentId    String?   // For threaded comments
+  
+  // Position in document (for inline comments)
+  position    Json?     // Stores selection range/position
+  resolved    Boolean   @default(false)
+  
+  document    Document  @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  author      User      @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  parent      Comment?  @relation("CommentReplies", fields: [parentId], references: [id])
+  replies     Comment[] @relation("CommentReplies")
+  
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  
+  @@map("comments")
+}
+
+// Template System
+model Template {
+  id          String           @id @default(cuid())
+  name        String
+  description String?
+  prompt      String           @db.Text
+  variables   Json             // Variable definitions
+  category    TemplateCategory
+  
+  // Content & Metadata
+  tags        String[]
+  icon        String?
+  thumbnail   String?
+  
+  // Access & Visibility
+  visibility  TemplateVisibility @default(PRIVATE)
+  isPublic    Boolean          @default(false)
+  isFeatured  Boolean          @default(false)
+  
+  // Usage Statistics
+  useCount    Int              @default(0)
+  rating      Float            @default(0)
+  
+  // Relationships
+  authorId    String
+  author      User             @relation(fields: [authorId], references: [id])
+  teamId      String?
+  team        Team?            @relation(fields: [teamId], references: [id])
+  documents   Document[]
+  generations Generation[]
+  
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  
+  @@map("templates")
+}
+
+// AI Generation
+model Generation {
+  id          String         @id @default(cuid())
+  prompt      String         @db.Text
+  content     String         @db.Text
+  model       String
+  provider    String
+  
+  // Generation Parameters
+  parameters  Json           // temperature, max_tokens, etc.
+  
+  // Usage & Cost Tracking
+  inputTokens Int            @default(0)
+  outputTokens Int           @default(0)
+  totalTokens Int            @default(0)
+  cost        Float          @default(0)
+  duration    Int            @default(0) // milliseconds
+  
+  // Status
+  status      GenerationStatus @default(PENDING)
+  error       String?
+  
+  // Relationships
+  userId      String
+  user        User           @relation(fields: [userId], references: [id])
+  templateId  String?
+  template    Template?      @relation(fields: [templateId], references: [id])
+  
+  createdAt   DateTime       @default(now())
+  completedAt DateTime?
+  
+  @@map("generations")
+}
+
+// Usage Tracking & Analytics
+model UsageRecord {
+  id          String      @id @default(cuid())
+  userId      String
+  type        UsageType
+  amount      Int         // tokens, requests, etc.
+  cost        Float       @default(0)
+  metadata    Json?       // Additional tracking data
+  
+  user        User        @relation(fields: [userId], references: [id])
+  
+  createdAt   DateTime    @default(now())
+  
+  @@map("usage_records")
+}
+
+// Enums
+enum PlanType {
+  FREE
+  PRO
+  ENTERPRISE
+  CUSTOM
+}
+
+enum PlanStatus {
+  ACTIVE
+  CANCELED
+  PAST_DUE
+  INCOMPLETE
+  INCOMPLETE_EXPIRED
+  TRIALING
+  UNPAID
+}
+
+enum TeamRole {
+  OWNER
+  ADMIN
+  EDITOR
+  MEMBER
+  VIEWER
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  EXPIRED
+}
+
+enum DocumentVisibility {
+  PRIVATE
+  TEAM
+  PUBLIC
+}
+
+enum CollaboratorPermission {
+  VIEW
+  COMMENT
+  EDIT
+  ADMIN
+}
+
+enum TemplateCategory {
+  BLOG
+  MARKETING
+  SOCIAL_MEDIA
+  EMAIL
+  PRODUCT
+  CREATIVE
+  BUSINESS
+  ACADEMIC
+  OTHER
+}
+
+enum TemplateVisibility {
+  PRIVATE
+  TEAM
+  PUBLIC
+  MARKETPLACE
+}
+
+enum GenerationStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  FAILED
+  CANCELED
+}
+
+enum UsageType {
+  TOKENS
+  REQUESTS
+  STORAGE
+  BANDWIDTH
+}
+
+
